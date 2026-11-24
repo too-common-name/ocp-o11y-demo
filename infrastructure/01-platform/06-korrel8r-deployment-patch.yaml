@@ -1,7 +1,7 @@
 # Server Side Apply patch for the Korrel8r Deployment.
 #
-# Overrides alert.yaml (adds guards for empty labels + OTel k8s_* support)
-# and adds custom OTLP rules without conflicting with the operator's managed fields.
+# Mounts demo-specific correlation rules (exported_job ↔ Deployment/Pod)
+# and pins the development korrel8r image with OTel support.
 #
 # Apply with:
 #   oc apply --server-side \
@@ -23,16 +23,14 @@ spec:
             name: korrel8r-otel-rules
       containers:
         - name: korrel8r
+          image: quay.io/rh-ee-drossi/korrel8r:0.12.1-dev
+          imagePullPolicy: Always
           volumeMounts:
             - name: otel-rules
               mountPath: /etc/korrel8r/rules/all.yaml
               subPath: all.yaml
               readOnly: true
             - name: otel-rules
-              mountPath: /etc/korrel8r/rules/alert.yaml
-              subPath: alert.yaml
-              readOnly: true
-            - name: otel-rules
-              mountPath: /etc/korrel8r/rules/otel-log.yaml
-              subPath: otel-log.yaml
+              mountPath: /etc/korrel8r/rules/demo-rules.yaml
+              subPath: demo-rules.yaml
               readOnly: true
