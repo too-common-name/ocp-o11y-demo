@@ -1,0 +1,128 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: myreadings-db-data
+  labels:
+    app.kubernetes.io/part-of: myreadings
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  # Preserve the hostname used by Keycloak and the application Helm chart.
+  name: myreadings-db-primary
+  labels:
+    app.kubernetes.io/part-of: myreadings
+spec:
+  selector:
+    app.kubernetes.io/name: myreadings-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: myreadings-db
+  labels:
+    app.kubernetes.io/part-of: myreadings
+spec:
+  replicas: 1
+  # Only one server may use the data directory at a time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: myreadings-db
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: myreadings-db
+        app.kubernetes.io/part-of: myreadings
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          # Debian variant supports OpenShift's arbitrary UID via nss_wrapper.
+          image: docker.io/library/postgres:16-bookworm
+          args: ["postgres", "-c", "max_connections=300"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: myreadings-db-admin
+                  key: password
+            - name: MYREADINGS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: myreadings-db-pguser-myreadings-user
+                  key: password
+            - name: KEYCLOAK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: myreadings-db-pguser-keycloak-user
+                  key: password
+          # TCP stays closed until the image has finished all initialization SQL.
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: socket
+              mountPath: /var/run/postgresql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: myreadings-db-data
+        - name: socket
+          emptyDir: {}
+        - name: init
+          configMap:
+            name: myreadings-db-init

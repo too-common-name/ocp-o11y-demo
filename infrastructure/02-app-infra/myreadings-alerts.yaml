@@ -1,0 +1,137 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: myreadings-demo-alerts
+  namespace: myreadings-dev
+spec:
+  groups:
+    - name: myreadings.demo
+      rules:
+        - alert: AppLatencyWarning
+          expr: >-
+            (histogram_quantile(0.95,
+              sum by (le, exported_job, k8s_namespace_name) (
+                rate(http_server_request_duration_seconds_bucket{namespace="myreadings-dev", exported_job=~"myreadings-.*-service", http_route=~"/api/.*"}[2m])
+              )
+            )) > 0.5 <= 1
+          for: 30s
+          labels:
+            myreadings_demo: "true"
+            severity: warning
+          annotations:
+            summary: "HTTP p95 above 500 ms on {{ $labels.exported_job }}"
+        - alert: AppLatencyCritical
+          expr: >-
+            (histogram_quantile(0.95,
+              sum by (le, exported_job, k8s_namespace_name) (
+                rate(http_server_request_duration_seconds_bucket{namespace="myreadings-dev", exported_job=~"myreadings-.*-service", http_route=~"/api/.*"}[2m])
+              )
+            )) > 1
+          for: 30s
+          labels:
+            myreadings_demo: "true"
+            severity: critical
+          annotations:
+            summary: "HTTP p95 above 1 s on {{ $labels.exported_job }}"
+        - alert: AppErrorRateHigh
+          expr: >-
+            ((
+              sum by (exported_job, k8s_namespace_name) (rate(http_server_request_duration_seconds_count{namespace="myreadings-dev", exported_job=~"myreadings-.*-service", http_route=~"/api/.*", http_response_status_code=~"5.."}[2m]))
+              or 0 * sum by (exported_job, k8s_namespace_name) (rate(http_server_request_duration_seconds_count{namespace="myreadings-dev", exported_job=~"myreadings-.*-service", http_route=~"/api/.*"}[2m]))
+            )
+            /
+            (sum by (exported_job, k8s_namespace_name) (rate(http_server_request_duration_seconds_count{namespace="myreadings-dev", exported_job=~"myreadings-.*-service", http_route=~"/api/.*"}[2m])) > 0)) > 0.01
+          for: 30s
+          labels:
+            myreadings_demo: "true"
+            severity: warning
+          annotations:
+            summary: "HTTP 5xx rate above 1% on {{ $labels.exported_job }}"
+        - alert: ContainerCPUThrottling
+          expr: >-
+            (sum by (namespace, pod, container) (
+              rate(container_cpu_cfs_throttled_periods_total{namespace="myreadings-dev", container=~"(catalog|readinglist|review|user)-service"}[2m])
+            )
+            /
+            (sum by (namespace, pod, container) (
+              rate(container_cpu_cfs_periods_total{namespace="myreadings-dev", container=~"(catalog|readinglist|review|user)-service"}[2m])
+            ) > 0)) > 0.25
+          for: 30s
+          labels:
+            myreadings_demo: "true"
+            severity: warning
+            k8s_pod_name: "{{ $labels.pod }}"
+          annotations:
+            summary: "CPU throttled in more than 25% of scheduling periods for {{ $labels.container }} in {{ $labels.pod }}"
+        - alert: ContainerMemoryHigh
+          expr: >-
+            (max by (namespace, pod, container) (
+              container_memory_working_set_bytes{namespace="myreadings-dev", container=~"(catalog|readinglist|review|user)-service", job="kubelet", metrics_path="/metrics/cadvisor"}
+            )
+            /
+            on (namespace, pod, container)
+            (max by (namespace, pod, container) (
+              kube_pod_container_resource_limits{namespace="myreadings-dev", container=~"(catalog|readinglist|review|user)-service", resource="memory"}
+            ) > 0)) > 0.85
+          for: 30s
+          labels:
+            myreadings_demo: "true"
+            severity: warning
+            k8s_pod_name: "{{ $labels.pod }}"
+          annotations:
+            summary: "Memory working set above 85% of limit on {{ $labels.k8s_pod_name }}"
+        - alert: ContainerRestarting
+          expr: >-
+            max by (namespace, pod, container) (
+              increase(kube_pod_container_status_restarts_total{namespace="myreadings-dev", container=~"(catalog|readinglist|review|user)-service"}[5m])
+            ) > 0
+          for: 0s
+          labels:
+            myreadings_demo: "true"
+            severity: critical
+            k8s_pod_name: "{{ $labels.pod }}"
+          annotations:
+            summary: "Container restarted in the last 5 minutes on {{ $labels.k8s_pod_name }}"
+        - alert: ContainerOOMKilled
+          expr: >-
+            max by (namespace, pod, container) (
+              (kube_pod_container_status_last_terminated_reason{
+                namespace="myreadings-dev", container=~"(catalog|readinglist|review|user)-service",
+                reason="OOMKilled"
+              } == 1)
+              and on(namespace, pod, container, uid)
+              ((time() - kube_pod_container_status_last_terminated_timestamp{
+                namespace="myreadings-dev", container=~"(catalog|readinglist|review|user)-service"
+              }) < 300)
+            )
+          for: 0s
+          labels:
+            myreadings_demo: "true"
+            severity: critical
+            k8s_pod_name: "{{ $labels.pod }}"
+          annotations:
+            summary: "Container {{ $labels.container }} in {{ $labels.pod }} was OOMKilled in the last 5 minutes"
+        - alert: HPAAtMaxReplicas
+          expr: >-
+            (
+              max by (namespace, horizontalpodautoscaler) (
+                kube_horizontalpodautoscaler_status_desired_replicas{namespace="myreadings-dev"}
+              )
+              == max by (namespace, horizontalpodautoscaler) (
+                kube_horizontalpodautoscaler_spec_max_replicas{namespace="myreadings-dev"}
+              )
+            )
+            and on (namespace, horizontalpodautoscaler)
+            (
+              max by (namespace, horizontalpodautoscaler) (
+                kube_horizontalpodautoscaler_status_condition{
+                  namespace="myreadings-dev", condition="ScalingLimited", status="true"
+                }
+              ) == 1
+            )
+          for: 30s
+          labels:
+            myreadings_demo: "true"
+            severity: warning
+          annotations:
+            summary: "HPA {{ $labels.horizontalpodautoscaler }} cannot scale past its configured replica limit"

@@ -5,11 +5,23 @@ metadata:
   labels:
     app.kubernetes.io/part-of: myreadings
 data:
+  00-databases.sql: |
+    -- Credentials come from Secrets; psql quotes them as SQL literals.
+    \getenv app_password MYREADINGS_PASSWORD
+    \getenv keycloak_password KEYCLOAK_PASSWORD
+    CREATE ROLE "myreadings-user" LOGIN PASSWORD :'app_password';
+    CREATE ROLE "keycloak-user" LOGIN PASSWORD :'keycloak_password';
+    CREATE DATABASE books_db OWNER "myreadings-user";
+    CREATE DATABASE users_db OWNER "myreadings-user";
+    CREATE DATABASE review_db OWNER "myreadings-user";
+    CREATE DATABASE readinglist_db OWNER "myreadings-user";
+    CREATE DATABASE keycloak_db OWNER "keycloak-user";
+
   init.sql: |
     -- ============================================================
     -- books_db: schema + seed data
     -- ============================================================
-    \c books_db
+    \c books_db myreadings-user
 
     CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 

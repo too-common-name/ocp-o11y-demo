@@ -1,0 +1,11 @@
+ARG BASE_SKILLS_IMAGE=quay.io/openshiftanalytics/agentic-skills@sha256:75783ac58f7ecb94392b19b933da275a7811f220de8f0340a4b913c4ab07bebc
+FROM ${BASE_SKILLS_IMAGE} AS upstream
+
+FROM registry.access.redhat.com/ubi9/ubi AS edit
+COPY --from=upstream /skills/cluster-troubleshoot/investigate-alert/SKILL.md /tmp/upstream.md
+COPY tempo.md /tmp/tempo.md
+RUN test "$(grep -c '^### Step 4 ' /tmp/upstream.md)" -eq 1 && \
+    sed '/^### Step 4 /e cat /tmp/tempo.md; echo' /tmp/upstream.md > /tmp/SKILL.md
+
+FROM upstream
+COPY --from=edit /tmp/SKILL.md /skills/cluster-troubleshoot/investigate-alert/SKILL.md

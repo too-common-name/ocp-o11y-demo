@@ -4,7 +4,7 @@ set -e
 GROUP="${1:-all}"
 
 PLATFORM_SUBS=("cluster-observability-operator:openshift-cluster-observability-operator" "loki-operator:openshift-operators-redhat" "opentelemetry-product:openshift-opentelemetry-operator" "tempo-operator:openshift-tracing" "lightspeed-operator:openshift-lightspeed")
-APP_SUBS=("crunchy-postgres-operator:openshift-operators" "rhbk-operator:rhbk-operator")
+APP_SUBS=()
 
 case "$GROUP" in
     platform) SUBS=("${PLATFORM_SUBS[@]}") ;;

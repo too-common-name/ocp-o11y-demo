@@ -1,65 +1,140 @@
-apiVersion: k8s.keycloak.org/v2alpha1
-kind: Keycloak
+# Single-instance demo; realm data is persisted in PostgreSQL.
+apiVersion: apps/v1
+kind: Deployment
 metadata:
   name: myreadings-keycloak
-  annotations:
-  labels:
+  labels: &id001
+    app: keycloak
     app.kubernetes.io/part-of: myreadings
 spec:
-  image: quay.io/rh-ee-drossi/myreadings-keycloak:latest
-  instances: 1
-  hostname:
-    strict: false
-  ingress:
-    enabled: false
-  http:
-    httpEnabled: true
-  db:
-    vendor: postgres
-    host: myreadings-db-primary
-    port: 5432
-    database: keycloak_db
-    usernameSecret:
-      name: myreadings-db-pguser-keycloak-user
-      key: user
-    passwordSecret:
-      name: myreadings-db-pguser-keycloak-user
-      key: password
-  proxy:
-    headers: xforwarded
-  unsupported:
-    podTemplate:
-      spec:
-        containers:
-          - env:
-              - name: KK_TO_RMQ_URL
-                valueFrom:
-                  secretKeyRef:
-                    name: myreadings-rabbitmq-default-user
-                    key: host
-              - name: KK_TO_RMQ_PORT
-                valueFrom:
-                  secretKeyRef:
-                    name: myreadings-rabbitmq-default-user
-                    key: port
-              - name: KK_TO_RMQ_VHOST
-                value: my-readings
-              - name: KK_TO_RMQ_EXCHANGE
-                value: amq.topic
-              - name: KK_TO_RMQ_USERNAME
-                valueFrom:
-                  secretKeyRef:
-                    name: myreadings-rabbitmq-default-user
-                    key: username
-              - name: KK_TO_RMQ_PASSWORD
-                valueFrom:
-                  secretKeyRef:
-                    name: myreadings-rabbitmq-default-user
-                    key: password
-            resources:
-              requests:
-                cpu: 100m
-                memory: 512Mi
-              limits:
-                cpu: 500m
-                memory: 1Gi
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: keycloak
+        image: quay.io/rh-ee-drossi/myreadings-keycloak:latest
+        args:
+        - start
+        - --optimized
+        ports:
+        - name: http
+          containerPort: 8080
+        - name: management
+          containerPort: 9000
+        env:
+        - name: KC_DB
+          value: postgres
+        - name: KC_DB_URL
+          value: jdbc:postgresql://myreadings-db-primary:5432/keycloak_db
+        - name: KC_HTTP_ENABLED
+          value: 'true'
+        - name: KC_HOSTNAME_STRICT
+          value: 'false'
+        - name: KC_PROXY_HEADERS
+          value: xforwarded
+        - name: KC_CACHE
+          value: local
+        - name: KC_DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-db-pguser-keycloak-user
+              key: user
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-db-pguser-keycloak-user
+              key: password
+        - name: KC_BOOTSTRAP_ADMIN_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-keycloak-initial-admin
+              key: username
+        - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-keycloak-initial-admin
+              key: password
+        - name: KK_TO_RMQ_URL
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-rabbitmq-default-user
+              key: host
+        - name: KK_TO_RMQ_PORT
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-rabbitmq-default-user
+              key: port
+        - name: KK_TO_RMQ_VHOST
+          value: my-readings
+        - name: KK_TO_RMQ_EXCHANGE
+          value: amq.topic
+        - name: KK_TO_RMQ_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-rabbitmq-default-user
+              key: username
+        - name: KK_TO_RMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: myreadings-rabbitmq-default-user
+              key: password
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            cpu: 500m
+            memory: 1Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        startupProbe:
+          httpGet:
+            path: /health/started
+            port: management
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 120
+        readinessProbe:
+          httpGet:
+            path: /health/ready
+            port: management
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /health/live
+            port: management
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: myreadings-keycloak-service
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: myreadings
+spec:
+  selector:
+    app: keycloak
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http

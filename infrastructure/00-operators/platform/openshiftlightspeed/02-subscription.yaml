@@ -9,4 +9,3 @@ spec:
   name: lightspeed-operator
   source: redhat-operators
   sourceNamespace: openshift-marketplace
-  startingCSV: lightspeed-operator.v1.0.8

@@ -34,6 +34,10 @@ spec:
     introspectionEnabled: true
     defaultModel: "${LLM_MODEL}"
     defaultProvider: incidents-analysis-provider
+    deployment:
+      alertsAdapter:
+        configMapRef:
+          name: alerts-adapter-config
     logLevel: INFO
     maxIterations: 12
     querySystemPrompt: |
