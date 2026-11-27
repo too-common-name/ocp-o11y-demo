@@ -11,7 +11,7 @@ The demo is deployed in four layers:
 
 | Layer | Components |
 |---|---|
-| **0 — Operators** | OTel, Loki, Tempo, COO, OLS, RabbitMQ |
+| **0 — Operators** | OTel, Loki, Tempo, COO, OLS |
 | **1 — Platform** | UWM, LokiStack, TempoStack, Korrel8r, Perses, OLS |
 | **2a — Infrastructure** | PostgreSQL, Keycloak, RabbitMQ (namespace-scoped) |
 | **2b — Application** | 4 Quarkus microservices + Vue.js UI via Helm chart |
@@ -46,6 +46,7 @@ make deploy-operators
 make deploy-platform LLM_URL=https://... LLM_API_TOKEN=...
 make deploy-infra
 make deploy-app
+make verify
 ```
 
 Platform-only setup (no demo app):
@@ -55,54 +56,29 @@ make deploy-platform-operators
 make deploy-platform LLM_URL=https://... LLM_API_TOKEN=...
 ```
 
-### Standalone PostgreSQL
+### MyReadings infrastructure
 
-`make deploy-infra` deploys the [official PostgreSQL 16 image](https://hub.docker.com/_/postgres) with one replica and persistent storage. It creates the missing Secrets from the OpenShift template in `postgres/credentials.yaml` and keeps their generated passwords on subsequent runs. The existing `myreadings-db-primary` hostname and `myreadings-db-pguser-*` Secrets remain compatible with the Helm chart and Keycloak.
+`make deploy-infra` installs the `myreadings-infra` Helm release. PostgreSQL 16, Keycloak and RabbitMQ run as standalone, single-instance workloads. The demo needs one instance of each, so Helm manages these workloads directly and keeps cluster operator prerequisites limited to the observability platform. PostgreSQL stores the application and Keycloak databases on its PVC. RabbitMQ uses a separate PVC and imports the demo vhost, user, queue and binding at startup. Keycloak uses the demo image with the RabbitMQ event provider.
 
-The initial setup creates the four application databases and `keycloak_db`, loads the book seed data, and gives each login ownership of its databases. No PostgreSQL operator is installed. A default storage class is required; to select a different class, set `spec.storageClassName` in `infrastructure/02-app-infra/postgres/postgres.yaml` before creating its PVC.
+The deploy creates backing service credentials once. Helm waits for the `configure-keycloak` Job on every install or upgrade. The Job uses the Keycloak Admin API to configure the realm, client, roles, and demo user. Keycloak's startup realm import only runs when the realm is absent from PostgreSQL. A checksum on a mounted realm JSON would restart Keycloak when the file changes, but updates to an existing realm, such as a client redirect URI change, still need the API. The Job handles both the initial setup and those updates.
 
-### Replacing an existing Crunchy installation
+Set `KC_USERNAME` and `KC_PASSWORD` consistently when running `make deploy-infra`, `make verify`, and `make stress`. For an ingress with a local CA, set `CURL_CA_BUNDLE` for `make verify`.
 
-The new manifests initialize a **fresh database**; they do not migrate Crunchy volumes. `make deploy-infra` stops if the old `myreadings-db` PostgresCluster still exists. If you need the existing data, export it before removing the old cluster and plan a restore separately.
-
-For a disposable demo reset, the following commands remove the existing application and database state. Keep the Crunchy operator running until its PostgresCluster has been deleted:
+Both PVCs use the default StorageClass. Set `postgres.storageClass` and `rabbitmq.storageClass` before creating the claims to use a different one.
 
 ```bash
-make destroy-app
-# For a legacy operator-managed instance, first delete its Keycloak CR
-# while the operator is still running (see the Keycloak replacement section).
-# Stop standalone Keycloak before resetting its database.
-oc delete deployment myreadings-keycloak -n myreadings-dev --ignore-not-found
-oc delete job configure-keycloak -n myreadings-dev --ignore-not-found
-oc delete postgrescluster myreadings-db -n myreadings-dev --wait=true
-# Remove any leftover Service and credentials before creating the replacements.
-oc delete service myreadings-db-primary -n myreadings-dev --ignore-not-found
-oc delete secret myreadings-db-pguser-myreadings-user myreadings-db-pguser-keycloak-user -n myreadings-dev --ignore-not-found
-oc delete rolebinding myreadings-db-anyuid -n myreadings-dev --ignore-not-found
-make deploy-infra
+make deploy-infra INFRA_HELM_ARGS='--set postgres.storageClass=gp3-csi --set rabbitmq.storageClass=gp3-csi'
 make deploy-app
+make verify
 ```
 
-Old Crunchy PVCs may remain, depending on its retention settings. The replacement uses a new `myreadings-db-data` PVC. Once no other databases use Crunchy, uninstall its Subscription and installed CSV from `openshift-operators` through OperatorHub. The updated `make delete-operators` only manages the operators used by the current demo.
+`INFRA_HELM_ARGS` can also pass a file with `-f`. Use the same overrides on each deploy.
 
-### Standalone Keycloak
+### Upgrading an existing demo
 
-Keycloak runs as a single Deployment using `quay.io/rh-ee-drossi/myreadings-keycloak:latest` (currently Keycloak 26.1.2, with the RabbitMQ provider and health endpoints built in). It uses production startup (`start --optimized`), a local cache, and PostgreSQL for persistent realm data. The existing Service, Route, RabbitMQ settings, and admin Secret names are preserved. No RHBK subscription or Keycloak CRD is required. RabbitMQ is the only remaining application operator.
+For a first install with this chart, start with a fresh namespace. For an existing deployment, the old standalone manifests and operator-managed instances require an explicit handover. Make a backup if you need the PostgreSQL database or pending RabbitMQ messages. Remove an old Crunchy, Keycloak, or RabbitMQ custom resource while its operator is still running and only after planning the data migration or confirming you can start with a clean namespace.
 
-`make deploy-infra` creates `myreadings-keycloak-initial-admin` once from the OpenShift template in `keycloak/credentials.yaml`, then waits for Keycloak health checks before running the configuration jobs. Bootstrap credentials only create the administrator on a fresh database: keep this Secret alongside an existing database; replacing it does not reset the administrator password. Replacement images must be built with PostgreSQL and health support enabled, as in the current image.
-
-### Replacing the Keycloak operator
-
-If the RHBK Subscription never resolved and no Keycloak instance exists (as on the demo OCP 5.0.1 catalog), remove the pending Subscription and deploy normally:
-
-```bash
-oc delete subscription rhbk-operator -n rhbk-operator --ignore-not-found
-make deploy-app-operators
-make deploy-infra
-make deploy-app
-```
-
-For a previously running operator-managed instance, `make deploy-infra` stops before replacing it. Preserve its administrator credentials in a Secret without an owner reference before deleting the `keycloaks.k8s.keycloak.org/myreadings-keycloak` resource; deletion may garbage-collect the operator-owned Secret and Service. Keep the operator running until the resource is deleted, then uninstall its Subscription and CSV if unused elsewhere. Restore the same admin credentials under `myreadings-keycloak-initial-admin` before deploying against the existing database. Database version upgrades require separate planning.
+Keep the backing service Secrets with their corresponding PVCs. PostgreSQL initialization SQL and Keycloak bootstrap credentials are applied on a fresh database. RabbitMQ imports definitions at startup and preserves existing entries, including the user password.
 
 ### Overridable variables
 
@@ -155,11 +131,13 @@ Pass the same `AGENTIC_SKILLS_IMAGE` to `make deploy-platform` if redeploying Li
 
 ```bash
 make destroy-app          # remove Helm release only
-make destroy-infra        # remove Postgres, Keycloak, RabbitMQ
+make destroy-infra        # remove MyReadings, its namespace, PVCs and credentials
 make destroy-platform     # remove LokiStack, TempoStack, OLS, UI plugins
 make delete-operators     # remove operator subscriptions
-make destroy-all          # full cleanup (all of the above)
+make destroy-all          # remove MyReadings and its data, then the platform and operators
 ```
+
+`make destroy-infra` deletes the dedicated `myreadings-dev` namespace, including the PostgreSQL and RabbitMQ claims and credentials.
 
 ## Known Caveats
 
@@ -169,21 +147,18 @@ make destroy-all          # full cleanup (all of the above)
 
 - **Korrel8r deployment timing** — the Korrel8r deployment is created asynchronously by the Cluster Observability Operator. `make deploy-platform` waits up to 5 minutes for it to appear before applying the patch. If it isn't ready in time, re-run the patch manually.
 
-- **PostgreSQL storage** — a single PostgreSQL 16 container uses a 5 GiB PVC and the cluster default storage class. Data survives pod replacement; `make destroy-infra` deletes it. There is no HA, automated backup, or Patroni. Initialization SQL runs only on an empty data directory; changing the ConfigMap or Secrets does not update an existing database. If first initialization fails, inspect the pod logs and repair the database or recreate the demo PVC before retrying.
-
-- **RabbitMQ operator** — the RabbitMQ Cluster Operator is not available in the OCP `community-operators` catalog as of 4.22. The Makefile installs it directly from the upstream GitHub manifest.
-
-- **SCC grants** — RabbitMQ uses a `privileged` SCC grant. PostgreSQL runs with the UID and volume group assigned by OpenShift under the restricted SCC, without an additional SCC grant.
+- **PostgreSQL storage** — the demo uses one instance and one PVC. Initialization SQL runs only on an empty data directory.
 
 ## Repository Layout
 
 ```
+charts/
+  myreadings-infra/        Standalone PostgreSQL, Keycloak, RabbitMQ and Keycloak setup
 infrastructure/
   00-operators/
     platform/             o11y operator subscriptions (COO, Loki, Tempo, OTel, OLS)
-    # RabbitMQ operator is installed directly from its upstream manifest.
   01-platform/            Cluster-wide observability stack (LokiStack, TempoStack, Korrel8r, Perses, OLS)
-  02-app-infra/           Namespace-scoped backing services (PostgreSQL, Keycloak, RabbitMQ, config jobs)
+  02-app-infra/           Credential templates, app telemetry and demo resources
 scripts/                  Setup and wait helper scripts
 stress/                   Locust load test (locustfile.py)
 ```

@@ -1,22 +1,13 @@
 #!/bin/bash
 set -e
 
-GROUP="${1:-all}"
-
 PLATFORM_SUBS=("cluster-observability-operator:openshift-cluster-observability-operator" "loki-operator:openshift-operators-redhat" "opentelemetry-product:openshift-opentelemetry-operator" "tempo-operator:openshift-tracing" "lightspeed-operator:openshift-lightspeed")
-APP_SUBS=()
-
-case "$GROUP" in
-    platform) SUBS=("${PLATFORM_SUBS[@]}") ;;
-    app)      SUBS=("${APP_SUBS[@]}") ;;
-    *)        SUBS=("${PLATFORM_SUBS[@]}" "${APP_SUBS[@]}") ;;
-esac
 
 TIMEOUT_SECONDS=300
 
-echo "⏳ Checking Operator installation status (group: $GROUP)..."
+echo "⏳ Checking Operator installation status..."
 
-for entry in "${SUBS[@]}"; do
+for entry in "${PLATFORM_SUBS[@]}"; do
     sub="${entry%%:*}"
     ns="${entry##*:}"
 
@@ -52,24 +43,4 @@ for entry in "${SUBS[@]}"; do
     done
 done
 
-if [[ "$GROUP" == "app" || "$GROUP" == "all" ]]; then
-    echo "   👉 Verifying RabbitMQ operator (non-OLM)..."
-    start_time=$(date +%s)
-    while true; do
-        current_time=$(date +%s)
-        elapsed=$((current_time - start_time))
-        if [[ $elapsed -gt $TIMEOUT_SECONDS ]]; then
-            echo "      ❌ Timeout waiting for RabbitMQ operator"
-            exit 1
-        fi
-        READY=$(oc get deployment rabbitmq-cluster-operator -n rabbitmq-system -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo "0")
-        if [[ "$READY" -ge 1 ]]; then
-            echo "      ✅ RabbitMQ operator is ready."
-            break
-        fi
-        echo "      - Waiting for RabbitMQ operator deployment..."
-        sleep 5
-    done
-fi
-
-echo "🚀 All operators are ready (group: $GROUP)."
+echo "All platform operators are ready."

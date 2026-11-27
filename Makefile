@@ -11,6 +11,8 @@ PODMAN := podman
 OPERATORS_DIR := infrastructure/00-operators
 PLATFORM_DIR  := infrastructure/01-platform
 APP_INFRA_DIR := infrastructure/02-app-infra
+INFRA_CHART   := charts/myreadings-infra
+INFRA_RELEASE := myreadings-infra
 SCRIPTS_DIR   := scripts
 
 # --- OLS ---
@@ -53,12 +55,9 @@ STRESS_RATE    ?= 10
 
 _ := $(shell chmod +x $(SCRIPTS_DIR)/*.sh 2>/dev/null)
 
-# --- RabbitMQ (installed from upstream manifest, not OLM) ---
-RABBITMQ_OPERATOR_URL := https://github.com/rabbitmq/cluster-operator/releases/latest/download/cluster-operator.yml
-
 .PHONY: help check-tools \
-	deploy-operators deploy-platform-operators deploy-app-operators delete-operators \
-	deploy-platform deploy-infra deploy-app deploy-demo-alerts deploy-observability deploy-agentic deploy-all \
+	deploy-operators deploy-platform-operators delete-operators \
+	deploy-platform deploy-infra deploy-app deploy-demo-alerts deploy-observability deploy-agentic deploy-all verify \
 	stress break fix fix-all prep-demo \
 	destroy-app destroy-infra destroy-platform destroy-all
 
@@ -84,19 +83,12 @@ check-tools: ## Verify required CLI tools are installed
 deploy-platform-operators: check-tools ## Install o11y operators only
 	@echo "[Layer 0a] Installing platform operators..."
 	@$(OC) apply -R -f $(OPERATORS_DIR)/platform
-	@./$(SCRIPTS_DIR)/wait-for-operators.sh platform
+	@./$(SCRIPTS_DIR)/wait-for-operators.sh
 
-deploy-app-operators: check-tools ## Install RabbitMQ operator
-	@echo "[Layer 0b] Installing app operators..."
-	@$(OC) apply -f $(APP_INFRA_DIR)/namespace.yaml
-	@$(OC) apply -f $(RABBITMQ_OPERATOR_URL)
-	@./$(SCRIPTS_DIR)/wait-for-operators.sh app
-
-deploy-operators: deploy-platform-operators deploy-app-operators ## Install all operators
+deploy-operators: deploy-platform-operators ## Install the platform operators
 
 delete-operators: check-tools ## Uninstall operator subscriptions
 	@$(OC) delete -R -f $(OPERATORS_DIR)/platform --ignore-not-found
-	@$(OC) delete -f $(RABBITMQ_OPERATOR_URL) --ignore-not-found
 
 # ====================================================================================
 #  LAYER 1 -- PLATFORM (cluster-wide observability + OLS)
@@ -181,43 +173,25 @@ define create-demo-secret
 	fi
 endef
 
-deploy-infra: check-tools ## Deploy backing services, wait, configure, enable grants
-	@echo "[Layer 2a] Deploying infrastructure..."
+deploy-infra: check-tools ## Install the standalone backing services via Helm
 	@$(OC) apply -f $(APP_INFRA_DIR)/namespace.yaml
-	@$(OC) apply -f $(APP_INFRA_DIR)/perses-dashboards.yaml
 	$(call require-standalone,postgresclusters.postgres-operator.crunchydata.com,myreadings-db)
+	$(call require-standalone,keycloaks.k8s.keycloak.org,myreadings-keycloak)
+	$(call require-standalone,rabbitmqclusters.rabbitmq.com,myreadings-rabbitmq)
 	$(call create-demo-secret,myreadings-db-admin,postgres,-p SECRET_NAME=myreadings-db-admin -p DB_USER=postgres)
 	$(call create-demo-secret,myreadings-db-pguser-myreadings-user,postgres,-p SECRET_NAME=myreadings-db-pguser-myreadings-user -p DB_USER=myreadings-user)
 	$(call create-demo-secret,myreadings-db-pguser-keycloak-user,postgres,-p SECRET_NAME=myreadings-db-pguser-keycloak-user -p DB_USER=keycloak-user)
-	@$(OC) apply -f $(APP_INFRA_DIR)/rabbitmq/scc-privileged.yaml
-	@$(OC) apply -f $(APP_INFRA_DIR)/postgres/init-sql.yaml          -n $(APP_NS)
-	@$(OC) apply -f $(APP_INFRA_DIR)/postgres/postgres.yaml          -n $(APP_NS)
-	@$(OC) apply -f $(APP_INFRA_DIR)/rabbitmq/rabbitmqcluster.yaml   -n $(APP_NS)
-	@echo "Waiting for RabbitMQ secret..."
-	@for i in $$(seq 1 60); do \
-		$(OC) get secret myreadings-rabbitmq-default-user -n $(APP_NS) >/dev/null 2>&1 && break; \
-		sleep 5; \
-	done
-	@$(OC) get secret myreadings-rabbitmq-default-user -n $(APP_NS) >/dev/null 2>&1 || \
-		(echo "Error: RabbitMQ secret not ready after 5 min" && exit 1)
-	$(call require-standalone,keycloaks.k8s.keycloak.org,myreadings-keycloak)
 	$(call create-demo-secret,myreadings-keycloak-initial-admin,keycloak)
-	@$(OC) apply -f $(APP_INFRA_DIR)/keycloak/keycloak.yaml -n $(APP_NS)
-	@$(OC) apply -f $(APP_INFRA_DIR)/keycloak/route.yaml    -n $(APP_NS)
-	@echo "Waiting for infrastructure pods..."
-	@$(OC) rollout status deployment/myreadings-db -n $(APP_NS) --timeout=300s
-	@$(OC) wait --for=condition=Ready pod -l app.kubernetes.io/name=myreadings-rabbitmq -n $(APP_NS) --timeout=300s
-	@$(OC) rollout status deployment/myreadings-keycloak -n $(APP_NS) --timeout=600s
-	@echo "Running configuration jobs..."
-	@APPS_DOMAIN=$$($(OC) get ingresses.config/cluster -o jsonpath='{.spec.domain}'); \
-	$(OC) create configmap myreadings-app-config \
-		--from-literal=FRONTEND_URL="https://myreadings-ui-$(APP_NS).$$APPS_DOMAIN" \
-		--from-literal=KC_TEST_USER="$(KC_USERNAME)" \
-		--from-literal=KC_TEST_PASSWORD="$(KC_PASSWORD)" \
-		-n $(APP_NS) --dry-run=client -o yaml | $(OC) apply -f -
-	@$(OC) apply -f $(APP_INFRA_DIR)/config-jobs/ -n $(APP_NS)
+	$(call create-demo-secret,myreadings-rabbitmq-default-user,rabbitmq)
+	@$(OC) create secret generic myreadings-demo-login -n $(APP_NS) \
+		--from-literal=username="$(KC_USERNAME)" --from-literal=password="$(KC_PASSWORD)" \
+		--dry-run=client -o yaml | $(OC) apply --server-side -f -
+	@set -e; \
+	apps_domain=$$($(OC) get ingresses.config/cluster -o jsonpath='{.spec.domain}'); \
+	test -n "$$apps_domain"; \
+	$(HELM) upgrade --install $(INFRA_RELEASE) $(INFRA_CHART) -n $(APP_NS) --wait --timeout 10m \
+		--set-string keycloak.setup.frontendURL="https://myreadings-ui-$(APP_NS).$$apps_domain" $(INFRA_HELM_ARGS)
 	@$(OC) apply -f $(APP_INFRA_DIR)/otel-infra-collector.yaml
-	@echo "Infrastructure deployed."
 
 # ====================================================================================
 #  LAYER 2b -- APP DEPLOYMENT (Helm from GitHub)
@@ -231,7 +205,11 @@ deploy-app: check-tools $(HELM_CHART_DIR) ## Deploy microservices via Helm (char
 	$(HELM) upgrade --install $(HELM_RELEASE) $(HELM_CHART_DIR) -n $(APP_NS) --wait --timeout 5m \
 		--set alerts.enabled=false --set keycloak.tokenIssuer="$$KC_ISSUER"
 	@$(MAKE) deploy-observability
-	@echo "App deployed: $(APP_HOST)"
+	@echo "App deployed: $$($(OC) get route myreadings-ui -n $(APP_NS) -o jsonpath='https://{.spec.host}')"
+
+verify: ## Verify demo login and the authenticated catalog endpoint
+	@KC_HOST="$(KC_HOST)" APP_HOST="$(APP_HOST)" KC_REALM="$(KC_REALM)" KC_CLIENT="$(KC_CLIENT)" \
+		KC_USERNAME="$(KC_USERNAME)" KC_PASSWORD="$(KC_PASSWORD)" bash $(SCRIPTS_DIR)/verify-app.sh
 
 deploy-demo-alerts: ## Apply the MyReadings alerts
 	@sed 's/myreadings-dev/$(APP_NS)/g' $(APP_INFRA_DIR)/myreadings-alerts.yaml | $(OC) apply -f -
@@ -320,25 +298,16 @@ stress: check-tools ## Run Locust load test via Podman
 #  TEARDOWN
 # ====================================================================================
 
-destroy-app: check-tools ## Uninstall Helm release (keeps infra)
-	@$(HELM) uninstall $(HELM_RELEASE) -n $(APP_NS) || true
+destroy-app: check-tools ## Uninstall the microservices release
+	@$(HELM) uninstall $(HELM_RELEASE) -n $(APP_NS) --ignore-not-found --wait --timeout 5m
 	@$(OC) delete -f $(DEMO_ALERT_ROUTING) -n $(APP_NS) --ignore-not-found
 	@$(OC) delete prometheusrule myreadings-demo-alerts -n $(APP_NS) --ignore-not-found
 
-destroy-infra: check-tools ## Delete Postgres, Keycloak, RabbitMQ, dashboards, SCC, namespace
-	@$(OC) delete -f $(APP_INFRA_DIR)/otel-infra-collector.yaml                  --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/config-jobs/                  -n $(APP_NS) --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/keycloak/keycloak.yaml        -n $(APP_NS) --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/keycloak/route.yaml           -n $(APP_NS) --ignore-not-found
-	@$(OC) delete secret myreadings-keycloak-initial-admin -n $(APP_NS) --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/rabbitmq/rabbitmqcluster.yaml -n $(APP_NS) --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/postgres/postgres.yaml        -n $(APP_NS) --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/postgres/init-sql.yaml        -n $(APP_NS) --ignore-not-found
-	@$(OC) delete secret myreadings-db-admin myreadings-db-pguser-myreadings-user myreadings-db-pguser-keycloak-user -n $(APP_NS) --ignore-not-found
-	@$(OC) delete configmap myreadings-app-config                   -n $(APP_NS) --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/perses-dashboards.yaml                     --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/rabbitmq/scc-privileged.yaml               --ignore-not-found
-	@$(OC) delete -f $(APP_INFRA_DIR)/namespace.yaml                             --ignore-not-found
+destroy-infra: destroy-app ## Delete MyReadings infrastructure, namespace, PVCs and credentials
+	@$(HELM) uninstall $(INFRA_RELEASE) -n $(APP_NS) --ignore-not-found --wait --timeout 5m
+	@$(OC) delete clusterrole otel-infra-collector-myreadings --ignore-not-found
+	@$(OC) delete clusterrolebinding otel-infra-collector-myreadings-binding --ignore-not-found
+	@$(OC) delete namespace $(APP_NS) --ignore-not-found --timeout=5m
 
 destroy-platform: check-tools ## Delete platform stack (Loki, Tempo, Korrel8r, OLS, MCP, UI plugins)
 	@$(OC) delete -f $(PLATFORM_DIR)/07-perses-datasource.yaml --ignore-not-found
@@ -364,4 +333,6 @@ destroy-platform: check-tools ## Delete platform stack (Loki, Tempo, Korrel8r, O
 	@$(OC) delete -f $(INCIDENT_MCP_BASE_URL)/01_service_account.yaml --ignore-not-found 2>/dev/null || true
 	@echo "Platform stack removed."
 
-destroy-all: destroy-app destroy-infra destroy-platform delete-operators ## Full cleanup: app + infra + platform + operators
+destroy-all: destroy-infra ## Remove MyReadings and its data, then the platform and operators
+	@$(MAKE) destroy-platform
+	@$(MAKE) delete-operators

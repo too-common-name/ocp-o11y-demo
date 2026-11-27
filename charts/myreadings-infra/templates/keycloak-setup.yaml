@@ -2,11 +2,15 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: configure-keycloak
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
   labels:
     app.kubernetes.io/part-of: myreadings
     app.kubernetes.io/component: config
 spec:
   backoffLimit: 3
+  activeDeadlineSeconds: 300
   ttlSecondsAfterFinished: 3600
   template:
     spec:
@@ -14,18 +18,15 @@ spec:
       restartPolicy: Never
       initContainers:
         - name: clone-repo
-          image: alpine/git:latest
-          imagePullPolicy: Always
+          image: {{ .Values.keycloak.setup.gitImage | quote }}
           command:
             - /bin/sh
             - -c
             - |
-              git clone --depth 1 --branch ${GIT_BRANCH} ${GIT_REPO_URL} /workspace
-          env:
-            - name: GIT_REPO_URL
-              value: "https://github.com/too-common-name/myreadings-gitops.git"
-            - name: GIT_BRANCH
-              value: "demo-single-cluster"
+              set -eu
+              git init --quiet /workspace/playbook
+              git -C /workspace/playbook fetch --depth 1 https://github.com/too-common-name/myreadings-gitops.git 2a861e30e3d37e8d95a282d6e983edd0fab8d09b
+              git -C /workspace/playbook checkout --detach FETCH_HEAD
           volumeMounts:
             - name: workspace
               mountPath: /workspace
@@ -38,13 +39,12 @@ spec:
               memory: 128Mi
       containers:
         - name: ansible
-          image: quay.io/rh-ee-drossi/myreadings-ee:latest
-          imagePullPolicy: Always
+          image: {{ .Values.keycloak.setup.ansibleImage | quote }}
           command:
             - /bin/sh
             - -c
             - |
-              cd /workspace/ansible && \
+              cd /workspace/playbook/ansible && \
               ansible-playbook configure-keycloak.yml \
                 -e "app_namespace=$APP_NAMESPACE" \
                 -e "keycloak_realm_name=my-readings" \
@@ -60,22 +60,17 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
             - name: FRONTEND_URL
-              valueFrom:
-                configMapKeyRef:
-                  name: myreadings-app-config
-                  key: FRONTEND_URL
+              value: {{ required "set keycloak.setup.frontendURL" .Values.keycloak.setup.frontendURL | quote }}
             - name: KC_TEST_USER
               valueFrom:
-                configMapKeyRef:
-                  name: myreadings-app-config
-                  key: KC_TEST_USER
-                  optional: true
+                secretKeyRef:
+                  name: {{ .Values.keycloak.setup.testCredentialsSecret | quote }}
+                  key: username
             - name: KC_TEST_PASSWORD
               valueFrom:
-                configMapKeyRef:
-                  name: myreadings-app-config
-                  key: KC_TEST_PASSWORD
-                  optional: true
+                secretKeyRef:
+                  name: {{ .Values.keycloak.setup.testCredentialsSecret | quote }}
+                  key: password
           volumeMounts:
             - name: workspace
               mountPath: /workspace

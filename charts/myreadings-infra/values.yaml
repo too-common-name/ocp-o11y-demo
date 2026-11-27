@@ -1,0 +1,38 @@
+postgres:
+  image: docker.io/library/postgres:16-bookworm
+  storageClass: ""
+  storageSize: 5Gi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+rabbitmq:
+  image: docker.io/library/rabbitmq:4.1.4
+  storageClass: ""
+  storageSize: 5Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+keycloak:
+  image: quay.io/rh-ee-drossi/myreadings-keycloak@sha256:f5ae02ef90e86007232eb517e4c76b4a610e8b1582c1716b31ed344dcce0302b
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  setup:
+    frontendURL: ""
+    testCredentialsSecret: myreadings-demo-login
+    gitImage: docker.io/alpine/git:v2.49.1
+    ansibleImage: quay.io/rh-ee-drossi/myreadings-ee@sha256:91d5ce363b2904703d56ffbc91c04e54edc8819fabde677162d8b9c9127a850d

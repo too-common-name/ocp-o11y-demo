@@ -5,11 +5,14 @@ metadata:
   labels:
     app.kubernetes.io/part-of: myreadings
 spec:
+{{- with .Values.postgres.storageClass }}
+  storageClassName: {{ . | quote }}
+{{- end }}
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 5Gi
+      storage: {{ .Values.postgres.storageSize | quote }}
 ---
 apiVersion: v1
 kind: Service
@@ -55,7 +58,7 @@ spec:
       containers:
         - name: postgres
           # Debian variant supports OpenShift's arbitrary UID via nss_wrapper.
-          image: docker.io/library/postgres:16-bookworm
+          image: {{ .Values.postgres.image | quote }}
           args: ["postgres", "-c", "max_connections=300"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -102,13 +105,7 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 6
-          resources:
-            requests:
-              cpu: 250m
-              memory: 512Mi
-            limits:
-              cpu: "1"
-              memory: 1Gi
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data

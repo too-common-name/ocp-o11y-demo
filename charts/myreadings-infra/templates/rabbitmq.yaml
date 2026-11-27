@@ -1,0 +1,128 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: myreadings-rabbitmq-data
+spec:
+  {{- with .Values.rabbitmq.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.rabbitmq.storageSize | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: myreadings-rabbitmq
+spec:
+  selector:
+    app.kubernetes.io/name: myreadings-rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: myreadings-rabbitmq
+spec:
+  serviceName: myreadings-rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: myreadings-rabbitmq
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/rabbitmq-config.yaml") . | sha256sum }}
+      labels:
+        app.kubernetes.io/name: myreadings-rabbitmq
+        app.kubernetes.io/part-of: myreadings
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: prepare-definitions
+          image: {{ .Values.rabbitmq.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              password_hash=$(rabbitmqctl -q hash_password "$RABBITMQ_PASSWORD")
+              test -n "$password_hash"
+              sed "s|__PASSWORD_HASH__|$password_hash|" /etc/myreadings/config/definitions.json > /generated/definitions.json
+          env:
+            - name: HOME
+              value: /generated
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: myreadings-rabbitmq-default-user
+                  key: password
+          volumeMounts:
+            - name: config
+              mountPath: /etc/myreadings/config
+              readOnly: true
+            - name: definitions
+              mountPath: /generated
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.rabbitmq.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            # The SCC-managed PVC group must not change the Erlang cookie mode.
+            - name: HOME
+              value: /var/run/rabbitmq
+            - name: RABBITMQ_MNESIA_BASE
+              value: /var/lib/rabbitmq/mnesia
+            - name: RABBITMQ_CONFIG_FILE
+              value: /etc/myreadings/config/rabbitmq.conf
+            - name: RABBITMQ_NODENAME
+              value: rabbit@localhost
+          ports:
+            - name: amqp
+              containerPort: 5672
+          startupProbe:
+            tcpSocket:
+              port: amqp
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: amqp
+            periodSeconds: 5
+          resources: {{- toYaml .Values.rabbitmq.resources | nindent 12 }}
+          volumeMounts:
+            - name: home
+              mountPath: /var/run/rabbitmq
+            - name: data
+              mountPath: /var/lib/rabbitmq
+            - name: config
+              mountPath: /etc/myreadings/config
+              readOnly: true
+            - name: definitions
+              mountPath: /etc/myreadings/generated
+              readOnly: true
+      volumes:
+        - name: home
+          emptyDir: {}
+        - name: data
+          persistentVolumeClaim:
+            claimName: myreadings-rabbitmq-data
+        - name: config
+          configMap:
+            name: myreadings-rabbitmq-config
+        - name: definitions
+          emptyDir: {}

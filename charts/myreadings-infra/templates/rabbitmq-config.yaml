@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: myreadings-rabbitmq-config
+data:
+  rabbitmq.conf: |
+    definitions.import_backend = local_filesystem
+    definitions.local.path = /etc/myreadings/generated/definitions.json
+  definitions.json: |
+    {
+      "users": [{"name": "myreadings-user", "password_hash": "__PASSWORD_HASH__", "hashing_algorithm": "rabbit_password_hashing_sha256", "tags": []}],
+      "vhosts": [{"name": "my-readings"}],
+      "permissions": [{"user": "myreadings-user", "vhost": "my-readings", "configure": ".*", "write": ".*", "read": ".*"}],
+      "queues": [{"name": "myreadings-queue", "vhost": "my-readings", "durable": true, "auto_delete": false, "arguments": {}}],
+      "bindings": [{"source": "amq.topic", "vhost": "my-readings", "destination": "myreadings-queue", "destination_type": "queue", "routing_key": "KK.EVENT.CLIENT.my-readings.SUCCESS.myreadings-client.REGISTER", "arguments": {}}]
+    }

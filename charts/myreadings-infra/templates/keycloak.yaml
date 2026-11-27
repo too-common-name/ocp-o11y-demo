@@ -24,7 +24,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: keycloak
-        image: quay.io/rh-ee-drossi/myreadings-keycloak:latest
+        image: {{ .Values.keycloak.image | quote }}
         args:
         - start
         - --optimized
@@ -90,13 +90,7 @@ spec:
             secretKeyRef:
               name: myreadings-rabbitmq-default-user
               key: password
-        resources:
-          requests:
-            cpu: 100m
-            memory: 512Mi
-          limits:
-            cpu: 500m
-            memory: 1Gi
+        resources: {{- toYaml .Values.keycloak.resources | nindent 10 }}
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -138,3 +132,19 @@ spec:
   - name: http
     port: 8080
     targetPort: http
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: myreadings-keycloak
+  labels:
+    app.kubernetes.io/part-of: myreadings
+spec:
+  to:
+    kind: Service
+    name: myreadings-keycloak-service
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
