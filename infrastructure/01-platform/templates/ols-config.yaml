@@ -2,6 +2,8 @@ kind: Secret
 apiVersion: v1
 metadata:
   name: credentials
+  labels:
+    app.kubernetes.io/managed-by: ocp-o11y-demo
   namespace: openshift-lightspeed
 data:
   apitoken: "${LLM_API_TOKEN}"
@@ -10,6 +12,8 @@ apiVersion: ols.openshift.io/v1alpha1
 kind: OLSConfig
 metadata:
   name: cluster
+  labels:
+    app.kubernetes.io/managed-by: ocp-o11y-demo
 spec:
   featureGates:
   - MCPServer

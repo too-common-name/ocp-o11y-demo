@@ -56,6 +56,12 @@ make deploy-platform-operators
 make deploy-platform LLM_URL=https://... LLM_API_TOKEN=...
 ```
 
+### Observability platform
+
+`make deploy-platform` installs the `observability-platform` Helm release after the platform operators register their CRDs. It selects `values/platform-obc.yaml` by default and `values/platform-external.yaml` when `USE_OBC=false`. Set `STORAGE_CLASS_BLOCK` for Loki and, if using OBCs, `STORAGE_CLASS_OBC` for bucket provisioning. With external S3, prepare the two Secrets first. Their names can be set with `LOKI_S3_SECRET` and `TEMPO_S3_SECRET`.
+
+The chart expects a fresh platform installation. Existing Loki, Tempo and UIPlugin resources installed with `oc apply` require a separate handover. The chart references external buckets by Secret. External bucket lifecycle is managed by their provisioner.
+
 ### MyReadings infrastructure
 
 `make deploy-infra` installs the `myreadings-infra` Helm release. PostgreSQL 16, Keycloak and RabbitMQ run as standalone, single-instance workloads. The demo needs one instance of each, so Helm manages these workloads directly and keeps cluster operator prerequisites limited to the observability platform. PostgreSQL stores the application and Keycloak databases on its PVC. RabbitMQ uses a separate PVC and imports the demo vhost, user, queue and binding at startup. Keycloak uses the demo image with the RabbitMQ event provider.
@@ -143,9 +149,9 @@ make destroy-all          # remove MyReadings and its data, then the platform an
 
 - **Lightspeed demo prompt** — the demo cluster already enables `observability/traces` on its OpenShift MCP server. `make prep-demo` pauses the Lightspeed operator and applies the local prompt to `olsconfig`. `make fix-all` resumes operator reconciliation.
 
-- **Korrel8r OTLP rules** — default Korrel8r log/metric rules expect Viaq (`kubernetes_*`) and Prometheus (`namespace`/`pod`) labels. This demo ships OTLP, so labels are `k8s_*`. The Makefile applies `05-korrel8r-otel-rules.yaml` and `06-korrel8r-deployment-patch.yaml` (Server Side Apply) to add pod↔log OTEL rules, include `metric.yaml`, and add `AllToMetricOtel` (`k8s_namespace_name` / `k8s_pod_name`). Fold into upstream korrel8r later; then drop the overlay.
+- **Korrel8r OTLP rules** — default Korrel8r log/metric rules expect Viaq (`kubernetes_*`) and Prometheus (`namespace`/`pod`) labels. This demo ships OTLP, so labels are `k8s_*`. The platform chart installs the rules ConfigMap, and the Makefile applies `06-korrel8r-deployment-patch.yaml` (Server Side Apply) to add pod↔log OTEL rules, include `metric.yaml`, and add `AllToMetricOtel` (`k8s_namespace_name` / `k8s_pod_name`). Fold into upstream korrel8r later; then drop the overlay.
 
-- **Korrel8r deployment timing** — the Korrel8r deployment is created asynchronously by the Cluster Observability Operator. `make deploy-platform` waits up to 5 minutes for it to appear before applying the patch. If it isn't ready in time, re-run the patch manually.
+- **Korrel8r deployment timing** — the Korrel8r deployment is created asynchronously by the Cluster Observability Operator. `make deploy-platform` waits up to 5 minutes for it to appear before applying the patch. The deploy reports a timeout if the Deployment is still missing.
 
 - **PostgreSQL storage** — the demo uses one instance and one PVC. Initialization SQL runs only on an empty data directory.
 
@@ -154,6 +160,7 @@ make destroy-all          # remove MyReadings and its data, then the platform an
 ```
 charts/
   myreadings-infra/        Standalone PostgreSQL, Keycloak, RabbitMQ and Keycloak setup
+  observability-platform/ Loki, Tempo, UI plugins, Perses and Korrel8r rules
 infrastructure/
   00-operators/
     platform/             o11y operator subscriptions (COO, Loki, Tempo, OTel, OLS)

@@ -4,18 +4,20 @@ metadata:
   name: logging-loki
   namespace: openshift-logging
 spec:
-  size: 1x.demo
+  size: {{ .Values.loki.size | quote }}
   storage:
     schemas:
       - effectiveDate: "2024-10-01"
         version: v13
     secret:
       type: s3
-      name: observability-demo-loki-secret
+      name: {{ .Values.loki.storageSecret | quote }}
+    {{- if eq .Values.storage.mode "obc" }}
     tls:
-      caName: "openshift-service-ca.crt"
-      caKey: "service-ca.crt"
-  storageClassName: ocs-external-storagecluster-ceph-rbd
+      caName: {{ .Values.storage.serviceCA.name | quote }}
+      caKey: {{ .Values.storage.serviceCA.key | quote }}
+    {{- end }}
+  storageClassName: {{ required "set loki.storageClassName" .Values.loki.storageClassName | quote }}
   tenants:
     mode: openshift-logging
   limits:

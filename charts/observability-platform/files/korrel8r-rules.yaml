@@ -6,11 +6,6 @@
 # all.yaml is overlaid onto the image's empty include file so korrel8r
 # actually loads demo-rules.yaml (korrel8r.yaml only includes all.yaml).
 #
-# Apply with:
-#   oc apply -f 05-korrel8r-otel-rules.yaml
-#   oc apply --server-side --field-manager=korrel8r-otel-customization \
-#            --force-conflicts -f 06-korrel8r-deployment-patch.yaml
----
 apiVersion: v1
 kind: ConfigMap
 metadata:

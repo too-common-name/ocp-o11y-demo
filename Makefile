@@ -10,6 +10,9 @@ PODMAN := podman
 # --- Directories ---
 OPERATORS_DIR := infrastructure/00-operators
 PLATFORM_DIR  := infrastructure/01-platform
+PLATFORM_CHART := charts/observability-platform
+PLATFORM_RELEASE := observability-platform
+PLATFORM_NS := openshift-cluster-observability-operator
 APP_INFRA_DIR := infrastructure/02-app-infra
 INFRA_CHART   := charts/myreadings-infra
 INFRA_RELEASE := myreadings-infra
@@ -25,7 +28,7 @@ AGENTIC_LLM_SECRET   ?= myreadings-agentic-credentials
 AGENTIC_MODEL_CONFIG := $(PLATFORM_DIR)/templates/agentic-model.yaml
 AGENTIC_READER_RBAC  := $(PLATFORM_DIR)/08-agentic-reader-rbac.yaml
 
-INCIDENT_MCP_BASE_URL := https://raw.githubusercontent.com/openshift/cluster-health-analyzer/refs/heads/main/manifests/mcp
+INCIDENT_MCP_BASE_URL := https://raw.githubusercontent.com/openshift/cluster-health-analyzer/3d5b88a3debfbe5402849779d894f3c8e86fb14c/manifests/mcp
 
 # --- Helm Chart (cloned from GitHub into .cache/) ---
 HELM_REPO      := https://github.com/MyReadings/myreadings_helm
@@ -46,6 +49,15 @@ APP_HOST = $(shell $(OC) get route myreadings-ui -n $(APP_NS) -o jsonpath='https
 STORAGE_CLASS_BLOCK ?= ocs-storagecluster-ceph-rbd
 STORAGE_CLASS_OBC   ?= openshift-storage.noobaa.io
 USE_OBC             ?= true
+LOKI_S3_SECRET      ?= observability-demo-loki-secret
+TEMPO_S3_SECRET     ?= observability-demo-tempo-secret
+
+PLATFORM_STORAGE_MODE = $(if $(filter true,$(USE_OBC)),obc,external)
+PLATFORM_HELM_OPTIONS = -n $(PLATFORM_NS) -f values/platform-$(PLATFORM_STORAGE_MODE).yaml $(PLATFORM_HELM_ARGS) \
+	--set-string storage.mode="$(PLATFORM_STORAGE_MODE)" \
+	--set-string loki.storageClassName="$(STORAGE_CLASS_BLOCK)" \
+	--set-string loki.storageSecret="$(LOKI_S3_SECRET)" \
+	--set-string tempo.storageSecret="$(TEMPO_S3_SECRET)"
 
 # --- Stress test (override via env or CLI) ---
 KC_USERNAME    ?= testuser
@@ -94,43 +106,44 @@ delete-operators: check-tools ## Uninstall operator subscriptions
 #  LAYER 1 -- PLATFORM (cluster-wide observability + OLS)
 # ====================================================================================
 
-deploy-platform: check-tools ## Deploy UWM, Loki, Tempo, Korrel8r, Perses, MCP, OLS
-	@echo "[Layer 1] Deploying platform..."
+deploy-platform: check-tools ## Deploy Loki, Tempo and the OpenShift observability UI via Helm
+	@case "$(USE_OBC)" in true|false) ;; *) echo "USE_OBC must be true or false" >&2; exit 1 ;; esac
+	@$(OC) wait --for=condition=Established --timeout=120s \
+		crd/lokistacks.loki.grafana.com crd/tempostacks.tempo.grafana.com \
+		crd/uiplugins.observability.openshift.io crd/persesglobaldatasources.perses.dev
+	@$(OC) get storageclass "$(STORAGE_CLASS_BLOCK)" -o name
+	@$(HELM) upgrade --install $(PLATFORM_RELEASE) $(PLATFORM_CHART) $(PLATFORM_HELM_OPTIONS) --dry-run=server >/dev/null
+	@if [ "$(USE_OBC)" = true ]; then \
+		set -e; \
+		$(OC) get storageclass "$(STORAGE_CLASS_OBC)" -o name; \
+		STORAGE_CLASS_OBC="$(STORAGE_CLASS_OBC)" $(YQ) '.spec.storageClassName = strenv(STORAGE_CLASS_OBC)' \
+			$(PLATFORM_DIR)/01-storage-claims.yaml | $(OC) apply -f -; \
+		OC="$(OC)" YQ="$(YQ)" ./$(SCRIPTS_DIR)/setup-storage.sh "$(LOKI_S3_SECRET)" "$(TEMPO_S3_SECRET)"; \
+	fi
+	@$(OC) get secret "$(LOKI_S3_SECRET)" -n openshift-logging -o name
+	@$(OC) get secret "$(TEMPO_S3_SECRET)" -n openshift-tracing -o name
+	@$(OC) apply -f $(PLATFORM_DIR)/00-monitoring-config.yaml
+	@$(HELM) upgrade --install $(PLATFORM_RELEASE) $(PLATFORM_CHART) $(PLATFORM_HELM_OPTIONS) --wait --timeout 10m
+	@$(OC) wait --for=condition=Ready lokistack/logging-loki -n openshift-logging --timeout=10m
+	@$(OC) wait --for=condition=Ready tempostack/platform -n openshift-tracing --timeout=10m
 	@$(OC) apply -f $(INCIDENT_MCP_BASE_URL)/01_service_account.yaml
 	@$(OC) apply -f $(INCIDENT_MCP_BASE_URL)/02_deployment.yaml
 	@$(OC) apply -f $(INCIDENT_MCP_BASE_URL)/03_mcp_service.yaml
-	@$(OC) apply -f $(PLATFORM_DIR)/00-monitoring-config.yaml
-	@if [ "$(USE_OBC)" = "true" ]; then \
-		sed 's|openshift-storage.noobaa.io|$(STORAGE_CLASS_OBC)|g' $(PLATFORM_DIR)/01-storage-claims.yaml | $(OC) apply -f -; \
-		./$(SCRIPTS_DIR)/setup-storage.sh; \
-	else \
-		echo "Skipping OBC (USE_OBC=false). Ensure Loki/Tempo secrets exist."; \
-	fi
-	@if [ "$(USE_OBC)" = "true" ]; then \
-		sed 's|ocs-external-storagecluster-ceph-rbd|$(STORAGE_CLASS_BLOCK)|g' $(PLATFORM_DIR)/02-logging-stack.yaml | $(OC) apply -f -; \
-	else \
-		sed 's|ocs-external-storagecluster-ceph-rbd|$(STORAGE_CLASS_BLOCK)|g' $(PLATFORM_DIR)/02-logging-stack.yaml | \
-			$(YQ) 'del(.spec.storage.tls)' | $(OC) apply -f -; \
-	fi
-	@if [ "$(USE_OBC)" = "true" ]; then \
-		$(OC) apply -f $(PLATFORM_DIR)/03-tracing-stack.yaml; \
-	else \
-		$(YQ) 'del(.spec.storage.tls)' $(PLATFORM_DIR)/03-tracing-stack.yaml | $(OC) apply -f -; \
-	fi
-	@$(OC) apply -f $(PLATFORM_DIR)/04-ui-plugins.yaml
-	@$(OC) apply -f $(PLATFORM_DIR)/05-korrel8r-otel-rules.yaml
-	@echo "Waiting for Korrel8r deployment..."
-	@for i in $$(seq 1 30); do \
-		$(OC) get deployment korrel8r -n openshift-cluster-observability-operator >/dev/null 2>&1 && break; \
+	@set -e; \
+	for i in $$(seq 1 30); do \
+		if $(OC) get deployment korrel8r -n $(PLATFORM_NS) --ignore-not-found -o name | grep -q .; then break; fi; \
+		if [ "$$i" -eq 30 ]; then echo "Timed out waiting for Korrel8r" >&2; exit 1; fi; \
 		sleep 10; \
 	done
-	@$(OC) apply --server-side --field-manager=korrel8r-otel-customization --force-conflicts \
-		-f $(PLATFORM_DIR)/06-korrel8r-deployment-patch.yaml 2>/dev/null || \
-		echo "Korrel8r deployment not found (apply patch manually later)."
-	@$(OC) apply -f $(PLATFORM_DIR)/07-perses-datasource.yaml
+	@KORREL8R_RULES_CHECKSUM="$$($(YQ) -r '.data."demo-rules.yaml"' $(PLATFORM_CHART)/files/korrel8r-rules.yaml | sha256sum | cut -d ' ' -f1)" \
+		$(YQ) '.spec.template.metadata.annotations."ocp-o11y-demo/korrel8r-rules-checksum" = strenv(KORREL8R_RULES_CHECKSUM)' \
+		$(PLATFORM_DIR)/06-korrel8r-deployment-patch.yaml | \
+		$(OC) apply --server-side --field-manager=korrel8r-otel-customization --force-conflicts -f -
+	@$(OC) rollout status deployment/korrel8r -n $(PLATFORM_NS) --timeout=5m
 	@if [ -n "$(LLM_URL)" ] && [ -n "$(LLM_API_TOKEN)" ]; then \
-		model_info=$$(curl -sk "$(LLM_URL)/models" -H "Authorization: Bearer $(LLM_API_TOKEN)"); \
-		model_name=$$(echo "$$model_info" | yq '.data[0].id'); \
+		set -e; \
+		model_info=$$(curl -fsk "$(LLM_URL)/models" -H "Authorization: Bearer $(LLM_API_TOKEN)"); \
+		model_name=$$(echo "$$model_info" | $(YQ) -er '.data[0].id'); \
 		ctx_window=$$(echo "$$model_info" | yq -r '.data[0].max_model_len // 131072'); \
 		export LLM_URL="$(LLM_URL)" \
 			   LLM_API_TOKEN="$$(echo -n '$(LLM_API_TOKEN)' | base64 -w0)" \
@@ -138,8 +151,7 @@ deploy-platform: check-tools ## Deploy UWM, Loki, Tempo, Korrel8r, Perses, MCP, 
 			   LLM_CONTEXT_WINDOW="$$ctx_window"; \
 		APP_NS="$(APP_NS)" AGENTIC_SKILLS_IMAGE="$(AGENTIC_SKILLS_IMAGE)" \
 			envsubst '$${APP_NS} $${AGENTIC_SKILLS_IMAGE}' < $(ALERTS_ADAPTER_CONFIG) | $(OC) apply -n $(OLS_NS) -f - || exit 1; \
-		envsubst < $(PLATFORM_DIR)/templates/ols-config.yaml > $(PLATFORM_DIR)/_generated/ols-config.yaml; \
-		$(OC) apply -f $(PLATFORM_DIR)/_generated/ols-config.yaml; \
+		envsubst < $(PLATFORM_DIR)/templates/ols-config.yaml | $(OC) apply -f -; \
 		echo "OLS configured (model: $$model_name, context: $$ctx_window)."; \
 	else \
 		echo "OLS skipped (set LLM_URL and LLM_API_TOKEN to enable)."; \
@@ -309,17 +321,31 @@ destroy-infra: destroy-app ## Delete MyReadings infrastructure, namespace, PVCs 
 	@$(OC) delete clusterrolebinding otel-infra-collector-myreadings-binding --ignore-not-found
 	@$(OC) delete namespace $(APP_NS) --ignore-not-found --timeout=5m
 
-destroy-platform: check-tools ## Delete platform stack (Loki, Tempo, Korrel8r, OLS, MCP, UI plugins)
-	@$(OC) delete -f $(PLATFORM_DIR)/07-perses-datasource.yaml --ignore-not-found
-	@$(OC) delete -f $(PLATFORM_DIR)/06-korrel8r-deployment-patch.yaml --ignore-not-found 2>/dev/null || true
-	@$(OC) delete -f $(PLATFORM_DIR)/05-korrel8r-otel-rules.yaml --ignore-not-found
-	@$(OC) delete -f $(PLATFORM_DIR)/04-ui-plugins.yaml --ignore-not-found
-	@$(OC) delete -f $(PLATFORM_DIR)/03-tracing-stack.yaml --ignore-not-found
-	@$(OC) delete -f $(PLATFORM_DIR)/02-logging-stack.yaml --ignore-not-found
-	@$(OC) delete -f $(PLATFORM_DIR)/01-storage-claims.yaml --ignore-not-found
-	@$(OC) delete -f $(PLATFORM_DIR)/00-monitoring-config.yaml --ignore-not-found
-	@$(OC) delete -f $(PLATFORM_DIR)/_generated/ols-config.yaml --ignore-not-found --timeout=30s 2>/dev/null || \
-		($(OC) patch olsconfig cluster --type=merge -p '{"metadata":{"finalizers":[]}}' 2>/dev/null || true)
+destroy-platform: check-tools ## Uninstall the platform release and demo integrations
+	@$(HELM) uninstall $(PLATFORM_RELEASE) -n $(PLATFORM_NS) --ignore-not-found --wait --timeout 10m
+	@set -e; \
+	loki=$$($(OC) get lokistack logging-loki -n openshift-logging --ignore-not-found -o name); \
+	tempo=$$($(OC) get tempostack platform -n openshift-tracing --ignore-not-found -o name); \
+	if [ -n "$$loki$$tempo" ]; then \
+		echo "The Loki or Tempo stack still exists. Remove the legacy deployment before cleaning up its storage." >&2; \
+		exit 1; \
+	fi
+	@$(OC) delete pvc -n openshift-logging --timeout=5m \
+		-l app.kubernetes.io/managed-by=lokistack-controller,app.kubernetes.io/instance=logging-loki
+	@$(OC) delete pvc -n openshift-tracing --timeout=5m \
+		-l app.kubernetes.io/managed-by=tempo-operator,app.kubernetes.io/instance=platform
+	@if [ -n "$$($(OC) get crd objectbucketclaims.objectbucket.io --ignore-not-found -o name)" ]; then \
+		set -e; \
+		$(OC) delete -f $(PLATFORM_DIR)/01-storage-claims.yaml --ignore-not-found --timeout=5m; \
+		$(OC) delete secret -n openshift-logging --ignore-not-found \
+			-l app.kubernetes.io/managed-by=ocp-o11y-demo,app.kubernetes.io/component=object-storage; \
+		$(OC) delete secret -n openshift-tracing --ignore-not-found \
+			-l app.kubernetes.io/managed-by=ocp-o11y-demo,app.kubernetes.io/component=object-storage; \
+	fi
+	@if [ -n "$$($(OC) get crd olsconfigs.ols.openshift.io --ignore-not-found -o name)" ]; then \
+		$(OC) delete olsconfig.ols.openshift.io -l app.kubernetes.io/managed-by=ocp-o11y-demo --timeout=2m; \
+	fi
+	@$(OC) delete secret -n $(OLS_NS) -l app.kubernetes.io/managed-by=ocp-o11y-demo --ignore-not-found
 	@$(OC) delete configmap alerts-adapter-config -n $(OLS_NS) --ignore-not-found
 	@if [ -n "$$($(OC) get crd agents.agentic.openshift.io --ignore-not-found -o name)" ]; then \
 		$(OC) delete agent.agentic.openshift.io myreadings --ignore-not-found; \

@@ -1,0 +1,14 @@
+storage:
+  mode: obc
+  serviceCA:
+    name: openshift-service-ca.crt
+    key: service-ca.crt
+
+loki:
+  size: 1x.demo
+  storageClassName: ocs-external-storagecluster-ceph-rbd
+  storageSecret: observability-demo-loki-secret
+
+tempo:
+  storageSize: 1Gi
+  storageSecret: observability-demo-tempo-secret

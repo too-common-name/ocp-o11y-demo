@@ -6,12 +6,14 @@ metadata:
 spec:
   storage:
     secret:
-      name: observability-demo-tempo-secret
+      name: {{ .Values.tempo.storageSecret | quote }}
       type: s3
+    {{- if eq .Values.storage.mode "obc" }}
     tls:
-      caName: "openshift-service-ca.crt"
-      caKey: "service-ca.crt"
-  storageSize: 1Gi
+      enabled: true
+      caName: {{ .Values.storage.serviceCA.name | quote }}
+    {{- end }}
+  storageSize: {{ .Values.tempo.storageSize | quote }}
   resources:
     total:
       limits:
@@ -29,16 +31,18 @@ spec:
           cpu: 100m
           memory: 256Mi
     distributor:
-      resources:
-        requests:
-          cpu: 100m
-          memory: 128Mi
+      component:
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
     gateway:
       enabled: true
-      resources:
-        requests:
-          cpu: 100m
-          memory: 128Mi
+      component:
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
     ingester:
       resources:
         requests:
