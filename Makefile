@@ -266,6 +266,7 @@ destroy-platform: check-tools ## Uninstall the platform release and demo integra
 	if [ -z "$$service" ]; then \
 		$(OC) delete secret cluster-health-analyzer-mcp-tls -n $(PLATFORM_NS) --ignore-not-found; \
 	fi
+	@OC="$(OC)" YQ="$(YQ)" ./$(SCRIPTS_DIR)/cleanup-console-plugins.sh
 	@echo "Platform stack removed."
 
 destroy-all: destroy-infra ## Remove MyReadings and its data, then the platform and operators
