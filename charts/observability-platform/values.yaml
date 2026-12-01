@@ -1,14 +1,51 @@
 storage:
   mode: obc
+  bucketClaimStorageClassName: openshift-storage.noobaa.io
   serviceCA:
     name: openshift-service-ca.crt
     key: service-ca.crt
 
 loki:
   size: 1x.demo
-  storageClassName: ocs-external-storagecluster-ceph-rbd
+  storageClassName: ocs-storagecluster-ceph-rbd
   storageSecret: observability-demo-loki-secret
 
 tempo:
   storageSize: 1Gi
   storageSecret: observability-demo-tempo-secret
+
+monitoring:
+  manageConfig: true
+  config:
+    enableUserWorkload: true
+    alertmanagerMain:
+      enableUserAlertmanagerConfig: true
+    prometheusK8s:
+      retention: 15d
+
+incidentMCP:
+  enabled: true
+  image: quay.io/openshiftanalytics/cluster-health-analyzer:latest
+
+lightspeed:
+  enabled: false
+  providerType: openai
+  credentialsSecret: credentials
+  url: ""
+  model: ""
+  contextWindowSize: 131072
+  querySystemPrompt: |
+    You are an expert OpenShift SRE investigating production incidents.
+
+    Correlate alerts, metrics, logs, and distributed traces to identify root causes.
+    When using TraceQL, ALL filters go INSIDE the curly braces joined by &&.
+    When querying metrics, always filter by the relevant application namespace.
+    For graphs use ONLY show_timeseries.
+
+agentic:
+  enabled: false
+  credentialsSecret: myreadings-agentic-credentials
+  url: ""
+  model: ""
+  skillsImage: quay.io/openshiftanalytics/agentic-skills:ocp-5.0
+  receiver: myreadings-dev/myreadings/agentic

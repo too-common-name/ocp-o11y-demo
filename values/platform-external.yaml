@@ -1,2 +1,15 @@
+# External S3. Create the two Kubernetes Secrets before deploying the platform.
 storage:
   mode: external
+
+loki:
+  # AWS default for this profile. Set the block StorageClass for your cluster.
+  storageClassName: gp3-csi
+  storageSecret: observability-demo-loki-secret
+
+tempo:
+  storageSecret: observability-demo-tempo-secret
+
+monitoring:
+  # Set to false if the cluster already manages cluster-monitoring-config.
+  manageConfig: true

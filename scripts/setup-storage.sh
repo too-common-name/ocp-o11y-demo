@@ -41,5 +41,28 @@ prepare_secret() {
         ' | "$oc_cli" apply -f -
 }
 
-prepare_secret openshift-logging loki-demo-bucket "${1:?Loki secret name required}" bucketnames
-prepare_secret openshift-tracing tempostack-demo-bucket "${2:?Tempo secret name required}" bucket
+claims_manifest=$1
+shift
+values=$("$yq_cli" eval-all '. as $file ireduce ({}; . * $file)' "$@")
+mode=$("$yq_cli" -er '.storage.mode' <<<"$values")
+block_class=$("$yq_cli" -er '.loki.storageClassName | select(length > 0)' <<<"$values")
+loki_secret=$("$yq_cli" -er '.loki.storageSecret | select(length > 0)' <<<"$values")
+tempo_secret=$("$yq_cli" -er '.tempo.storageSecret | select(length > 0)' <<<"$values")
+
+case "$mode" in
+    obc|external) ;;
+    *) echo "storage.mode must be obc or external." >&2; exit 1 ;;
+esac
+
+"$oc_cli" get storageclass "$block_class" -o name
+if [[ "$mode" == obc ]]; then
+    bucket_class=$("$yq_cli" -er '.storage.bucketClaimStorageClassName | select(length > 0)' <<<"$values")
+    "$oc_cli" get storageclass "$bucket_class" -o name
+    OBC_STORAGE_CLASS="$bucket_class" "$yq_cli" '.spec.storageClassName = strenv(OBC_STORAGE_CLASS)' "$claims_manifest" |
+        "$oc_cli" apply -f -
+    prepare_secret openshift-logging loki-demo-bucket "$loki_secret" bucketnames
+    prepare_secret openshift-tracing tempostack-demo-bucket "$tempo_secret" bucket
+fi
+
+"$oc_cli" get secret "$loki_secret" -n openshift-logging -o name
+"$oc_cli" get secret "$tempo_secret" -n openshift-tracing -o name

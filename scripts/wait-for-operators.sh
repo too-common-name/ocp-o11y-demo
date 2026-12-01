@@ -1,46 +1,28 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-PLATFORM_SUBS=("cluster-observability-operator:openshift-cluster-observability-operator" "loki-operator:openshift-operators-redhat" "opentelemetry-product:openshift-opentelemetry-operator" "tempo-operator:openshift-tracing" "lightspeed-operator:openshift-lightspeed")
+oc_cli=${OC:-oc}
 
-TIMEOUT_SECONDS=300
+while read -r namespace subscription; do
+    [[ -n "$subscription" ]] || continue
+    echo "Waiting for $namespace/$subscription..."
+    deadline=$((SECONDS + 300))
 
-echo "⏳ Checking Operator installation status..."
-
-for entry in "${PLATFORM_SUBS[@]}"; do
-    sub="${entry%%:*}"
-    ns="${entry##*:}"
-
-    echo "   👉 Verifying $sub in $ns..."
-
-    start_time=$(date +%s)
-    while true; do
-        current_time=$(date +%s)
-        elapsed=$((current_time - start_time))
-
-        if [[ $elapsed -gt $TIMEOUT_SECONDS ]]; then
-            echo "      ❌ Timeout waiting for Subscription '$sub' in '$ns' after ${TIMEOUT_SECONDS}s"
-            exit 1
+    while (( SECONDS < deadline )); do
+        csv=$("$oc_cli" get subscription "$subscription" -n "$namespace" -o jsonpath='{.status.installedCSV}')
+        if [[ -n "$csv" ]]; then
+            phase=$("$oc_cli" get csv "$csv" -n "$namespace" --ignore-not-found -o jsonpath='{.status.phase}')
+            if [[ "$phase" == Succeeded ]]; then
+                echo "$namespace/$csv is ready."
+                break
+            fi
         fi
-
-        CSV_NAME=$(oc get sub "$sub" -n "$ns" -o jsonpath='{.status.currentCSV}' 2>/dev/null)
-
-        if [[ -z "$CSV_NAME" ]]; then
-            echo "      - Waiting for OLM to resolve $sub..."
-            sleep 5
-            continue
-        fi
-
-        PHASE=$(oc get csv "$CSV_NAME" -n "$ns" -o jsonpath='{.status.phase}' 2>/dev/null || echo "NotFound")
-
-        if [[ "$PHASE" == "Succeeded" ]]; then
-            echo "      ✅ $CSV_NAME is Succeeded."
-            break
-        else
-            echo "      - $CSV_NAME status is '$PHASE'..."
-            sleep 5
-        fi
+        sleep 5
     done
-done
 
-echo "All platform operators are ready."
+    if [[ ${phase:-} != Succeeded ]]; then
+        echo "Timed out waiting for $namespace/$subscription" >&2
+        exit 1
+    fi
+    unset phase
+done

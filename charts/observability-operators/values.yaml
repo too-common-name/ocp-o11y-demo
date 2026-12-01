@@ -1,0 +1,37 @@
+catalog:
+  name: redhat-operators
+  namespace: openshift-marketplace
+
+operators:
+  coo:
+    enabled: true
+    name: cluster-observability-operator
+    namespace: openshift-cluster-observability-operator
+    channel: stable
+    operatorGroup: openshift-cluster-observability-operator
+  loki:
+    enabled: true
+    name: loki-operator
+    namespace: openshift-operators-redhat
+    channel: stable-6.7
+    operatorGroup: loki-operator
+  openshiftLightspeed:
+    enabled: true
+    name: lightspeed-operator
+    namespace: openshift-lightspeed
+    channel: stable
+    operatorGroup: openshift-lightspeed-og
+    targetNamespaces: [openshift-lightspeed]
+  openTelemetry:
+    enabled: true
+    name: opentelemetry-product
+    namespace: openshift-opentelemetry-operator
+    channel: stable
+    operatorGroup: openshift-opentelemetry-operator
+  tempo:
+    enabled: true
+    name: tempo-operator
+    package: tempo-product
+    namespace: openshift-tracing
+    channel: stable
+    operatorGroup: openshift-tempo-operator

@@ -1,0 +1,29 @@
+{{- range $operator := .Values.operators }}
+{{- if $operator.enabled }}
+{{- with $operator.operatorGroup }}
+---
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: {{ . }}
+  namespace: {{ $operator.namespace }}
+spec:
+  upgradeStrategy: Default
+  {{- with $operator.targetNamespaces }}
+  targetNamespaces: {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: {{ $operator.name }}
+  namespace: {{ $operator.namespace }}
+spec:
+  channel: {{ $operator.channel | quote }}
+  installPlanApproval: Automatic
+  name: {{ default $operator.name $operator.package }}
+  source: {{ $.Values.catalog.name }}
+  sourceNamespace: {{ $.Values.catalog.namespace }}
+{{- end }}
+{{- end }}

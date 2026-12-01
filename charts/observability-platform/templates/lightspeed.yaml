@@ -1,0 +1,43 @@
+{{- if .Values.lightspeed.enabled }}
+apiVersion: ols.openshift.io/v1alpha1
+kind: OLSConfig
+metadata:
+  name: cluster
+spec:
+  featureGates:
+  - MCPServer
+  llm:
+    providers:
+    - name: incidents-analysis-provider
+      type: {{ .Values.lightspeed.providerType | quote }}
+      credentialsSecretRef:
+        name: {{ required "set lightspeed.credentialsSecret" .Values.lightspeed.credentialsSecret | quote }}
+      url: {{ required "set lightspeed.url" .Values.lightspeed.url | quote }}
+      models:
+      - name: {{ required "set lightspeed.model" .Values.lightspeed.model | quote }}
+        contextWindowSize: {{ .Values.lightspeed.contextWindowSize | int64 }}
+  {{- if .Values.incidentMCP.enabled }}
+  mcpServers:
+  - name: cluster-health
+    url: 'https://cluster-health-mcp-server.openshift-cluster-observability-operator.svc:8085/mcp'
+    headers:
+    - name: kubernetes-authorization
+      valueFrom:
+        type: client
+  {{- end }}
+  ols:
+    introspectionEnabled: true
+    defaultModel: {{ required "set lightspeed.model" .Values.lightspeed.model | quote }}
+    defaultProvider: incidents-analysis-provider
+    {{- if .Values.agentic.enabled }}
+    deployment:
+      alertsAdapter:
+        configMapRef:
+          name: alerts-adapter-config
+    {{- end }}
+    logLevel: INFO
+    maxIterations: 12
+    {{- with .Values.lightspeed.querySystemPrompt }}
+    querySystemPrompt: {{ . | quote }}
+    {{- end }}
+{{- end }}

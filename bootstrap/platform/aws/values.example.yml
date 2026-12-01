@@ -1,0 +1,5 @@
+---
+aws_region: us-east-2
+loki_bucket: replace-me-myreadings-loki
+tempo_bucket: replace-me-myreadings-tempo
+demo_iam_user: myreadings-demo-s3

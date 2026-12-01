@@ -1,0 +1,20 @@
+apiVersion: monitoring.coreos.com/v1beta1
+kind: AlertmanagerConfig
+metadata:
+  name: myreadings
+  namespace: myreadings-dev
+  labels:
+    app.kubernetes.io/part-of: myreadings
+spec:
+  route:
+    receiver: agentic
+    matchers:
+      - name: myreadings_demo
+        matchType: "="
+        value: "true"
+      - name: alertname
+        matchType: "="
+        value: ContainerOOMKilled
+    continue: true
+  receivers:
+    - name: agentic

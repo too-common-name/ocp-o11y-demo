@@ -1,0 +1,10 @@
+{{- if .Values.observability.enabled }}
+{{- range $file := list "otel-infra-collector.yaml" "myreadings-alerts.yaml" "perses-dashboards.yaml" }}
+---
+{{ $.Files.Get (printf "files/%s" $file) | replace "myreadings-dev" $.Release.Namespace | trim }}
+{{- end }}
+{{- end }}
+{{- if .Values.observability.agenticRouting }}
+---
+{{ .Files.Get "files/agentic-alert-routing.yaml" | replace "myreadings-dev" .Release.Namespace | trim }}
+{{- end }}

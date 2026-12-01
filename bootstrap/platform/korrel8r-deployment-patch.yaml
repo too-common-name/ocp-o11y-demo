@@ -1,0 +1,36 @@
+# Server Side Apply patch for the Korrel8r Deployment.
+#
+# Mounts demo-specific correlation rules (exported_job ↔ Deployment/Pod)
+# and pins the development korrel8r image with OTel support.
+#
+# Apply with:
+#   oc apply --server-side \
+#            --field-manager=korrel8r-otel-customization \
+#            --force-conflicts \
+#            -f bootstrap/platform/korrel8r-deployment-patch.yaml
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: korrel8r
+  namespace: openshift-cluster-observability-operator
+spec:
+  template:
+    spec:
+      volumes:
+        - name: otel-rules
+          configMap:
+            name: korrel8r-otel-rules
+      containers:
+        - name: korrel8r
+          image: quay.io/rh-ee-drossi/korrel8r:0.12.1-dev
+          imagePullPolicy: Always
+          volumeMounts:
+            - name: otel-rules
+              mountPath: /etc/korrel8r/rules/all.yaml
+              subPath: all.yaml
+              readOnly: true
+            - name: otel-rules
+              mountPath: /etc/korrel8r/rules/demo-rules.yaml
+              subPath: demo-rules.yaml
+              readOnly: true

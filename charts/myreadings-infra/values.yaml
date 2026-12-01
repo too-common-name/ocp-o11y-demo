@@ -36,3 +36,7 @@ keycloak:
     testCredentialsSecret: myreadings-demo-login
     gitImage: docker.io/alpine/git:v2.49.1
     ansibleImage: quay.io/rh-ee-drossi/myreadings-ee@sha256:91d5ce363b2904703d56ffbc91c04e54edc8819fabde677162d8b9c9127a850d
+
+observability:
+  enabled: true
+  agenticRouting: false

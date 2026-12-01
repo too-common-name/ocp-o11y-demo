@@ -1,4 +1,7 @@
 .cache/
-infrastructure/01-platform/_generated/
+bootstrap/platform/_generated/
+bootstrap/platform/templates/ols-demo-prompt.txt
 scenarios.txt
 stress/test-results.txt
+/values/platform-ai.yaml
+/.aws-demo/

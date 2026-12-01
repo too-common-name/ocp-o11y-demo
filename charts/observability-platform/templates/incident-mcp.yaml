@@ -1,0 +1,120 @@
+# Based on https://github.com/openshift/cluster-health-analyzer/tree/3d5b88a3debfbe5402849779d894f3c8e86fb14c/manifests/mcp
+{{- if .Values.incidentMCP.enabled }}
+# creates service account with permissions to access prometheus metrics
+kind: ServiceAccount
+apiVersion: v1
+metadata:
+  name: cluster-health-analyzer-mcp-thanos-querier
+  namespace: openshift-cluster-observability-operator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-health-analyzer-mcp:system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: cluster-health-analyzer-mcp-thanos-querier
+    namespace: openshift-cluster-observability-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+---
+# creats a 1 pod deployment for the cluster-health-analyzer
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/name: cluster-health-analyzer-mcp
+  name: cluster-health-analyzer-mcp
+  namespace: openshift-cluster-observability-operator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cluster-health-analyzer-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cluster-health-analyzer-mcp
+    spec:
+      serviceAccountName: cluster-health-analyzer-mcp-thanos-querier
+      automountServiceAccountToken: true
+      volumes:
+        - name: tls-certs
+          secret:
+            secretName: cluster-health-analyzer-mcp-tls
+        - name: tmp
+          emptyDir: {}
+      containers:
+      - name: cluster-health-mcp-server
+        image: {{ .Values.incidentMCP.image | quote }}
+        volumeMounts:
+          - name: tls-certs
+            mountPath: /etc/tls/private
+            readOnly: true
+          - name: tmp
+            mountPath: /tmp
+        imagePullPolicy: Always
+        args:
+          - mcp
+          - --tls-cert-file=/etc/tls/private/tls.crt
+          - --tls-private-key-file=/etc/tls/private/tls.key
+        env:
+          - name: PROM_URL
+            value: "https://thanos-querier.openshift-monitoring.svc.cluster.local:9091/"
+          - name: ALERTMANAGER_URL
+            value: "https://alertmanager-main.openshift-monitoring.svc.cluster.local:9094"
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+          seccompProfile:
+            type: RuntimeDefault
+        ports:
+        - containerPort: 8085
+          name: mcp
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: mcp
+            scheme: HTTPS
+          initialDelaySeconds: 15
+          periodSeconds: 20
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: mcp
+            scheme: HTTPS
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 5
+        terminationMessagePolicy: FallbackToLogsOnError
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: cluster-health-analyzer-mcp
+  name: cluster-health-mcp-server
+  namespace: openshift-cluster-observability-operator
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: "cluster-health-analyzer-mcp-tls"
+spec:
+  ports:
+  - name: mcp
+    port: 8085
+    targetPort: mcp
+  selector:
+    app.kubernetes.io/name: cluster-health-analyzer-mcp
+{{- end }}

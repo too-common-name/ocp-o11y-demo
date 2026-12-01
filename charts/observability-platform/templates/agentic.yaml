@@ -1,0 +1,68 @@
+{{- if .Values.agentic.enabled }}
+{{- if not .Values.lightspeed.enabled }}
+{{- fail "agentic.enabled requires lightspeed.enabled because OLSConfig configures the alerts adapter" }}
+{{- end }}
+apiVersion: agentic.openshift.io/v1alpha1
+kind: LLMProvider
+metadata:
+  name: myreadings-agentic
+spec:
+  type: OpenAI
+  openAI:
+    url: {{ required "set agentic.url" .Values.agentic.url | quote }}
+    credentialsSecret:
+      name: {{ required "set agentic.credentialsSecret" .Values.agentic.credentialsSecret | quote }}
+---
+apiVersion: agentic.openshift.io/v1alpha1
+kind: Agent
+metadata:
+  name: myreadings
+spec:
+  llmProvider:
+    name: myreadings-agentic
+  model: {{ required "set agentic.model" .Values.agentic.model | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: myreadings-agentic-cluster-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-reader
+subjects:
+  - kind: ServiceAccount
+    name: lightspeed-agent
+    namespace: openshift-lightspeed
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: myreadings-agentic-monitoring-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-monitoring-view
+subjects:
+  - kind: ServiceAccount
+    name: lightspeed-agent
+    namespace: openshift-lightspeed
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alerts-adapter-config
+  namespace: openshift-lightspeed
+data:
+  config.yaml: |
+    filtering:
+      allowedReceivers:
+        - {{ .Values.agentic.receiver | quote }}
+    agent:
+      default: myreadings
+    tools:
+      skills:
+        - image: {{ .Values.agentic.skillsImage | quote }}
+          paths:
+            - /skills/cluster-troubleshoot/investigate-alert
+{{- end }}

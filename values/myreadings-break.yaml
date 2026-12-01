@@ -1,0 +1,12 @@
+alerts:
+  enabled: false
+catalog:
+  searchStrategy: broken
+  searchDelayMs: 60
+readinglist:
+  resources:
+    requests:
+      cpu: 100m
+    limits:
+      cpu: 175m
+      memory: 512Mi

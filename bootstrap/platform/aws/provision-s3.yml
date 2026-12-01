@@ -1,0 +1,66 @@
+---
+- name: Provision AWS storage for MyReadings observability
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Validate the AWS storage settings
+      ansible.builtin.assert:
+        that:
+          - aws_region is string and aws_region | trim | length > 0
+          - loki_bucket is string and loki_bucket is match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+          - demo_iam_user is string and demo_iam_user is match('^[a-zA-Z0-9_+=,.@-]{1,64}$')
+          - tempo_bucket is string and tempo_bucket is match('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')
+          - loki_bucket != tempo_bucket
+          - not loki_bucket.startswith('replace-me-')
+          - not tempo_bucket.startswith('replace-me-')
+        fail_msg: Set aws_region, two unique bucket names, and a valid demo_iam_user.
+
+    - name: Create or reuse the private Loki and Tempo buckets
+      amazon.aws.s3_bucket:
+        name: "{{ item }}"
+        region: "{{ aws_region }}"
+        state: present
+        encryption: AES256
+        public_access:
+          block_public_acls: true
+          block_public_policy: true
+          ignore_public_acls: true
+          restrict_public_buckets: true
+      loop:
+        - "{{ loki_bucket }}"
+        - "{{ tempo_bucket }}"
+
+    - name: Create the demo S3 user
+      amazon.aws.iam_user:
+        name: "{{ demo_iam_user }}"
+        state: present
+
+    - name: Grant the demo S3 user access to the Loki and Tempo buckets
+      amazon.aws.iam_policy:
+        iam_type: user
+        iam_name: "{{ demo_iam_user }}"
+        policy_name: myreadings-demo-s3
+        policy_json: "{{ s3_policy | to_json }}"
+        state: present
+      vars:
+        s3_policy:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - "s3:ListBucket"
+              Resource:
+                - "arn:aws:s3:::{{ loki_bucket }}"
+                - "arn:aws:s3:::{{ tempo_bucket }}"
+            - Effect: Allow
+              Action:
+                - "s3:GetObject"
+                - "s3:PutObject"
+                - "s3:DeleteObject"
+                - "s3:GetObjectTagging"
+                - "s3:PutObjectTagging"
+              Resource:
+                - "arn:aws:s3:::{{ loki_bucket }}/*"
+                - "arn:aws:s3:::{{ tempo_bucket }}/*"

@@ -1,2 +1,15 @@
+# Open Data Foundation / NooBaa. Adjust the classes to match your cluster.
 storage:
   mode: obc
+  bucketClaimStorageClassName: openshift-storage.noobaa.io
+
+loki:
+  storageClassName: ocs-storagecluster-ceph-rbd
+  storageSecret: observability-demo-loki-secret
+
+tempo:
+  storageSecret: observability-demo-tempo-secret
+
+monitoring:
+  # Set to false if the cluster already manages cluster-monitoring-config.
+  manageConfig: true
