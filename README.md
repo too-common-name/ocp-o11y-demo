@@ -57,6 +57,8 @@ cp values/platform-ai.example.yaml values/platform-ai.yaml
 
 `Make` automatically loads the Git-ignored values file and creates the provider Secrets. Run the install commands below from the same shell. To reuse existing Secrets in `openshift-lightspeed`, set the corresponding `credentialsSecret` and use key `apitoken` for Lightspeed or `OPENAI_API_KEY` for Agentic Runs.
 
+AI is optional. Without an AI values file, the base demo deploys with Lightspeed and Agentic Runs disabled. If an enabled feature has neither a token nor an existing Secret with the required key, Make reports that it is skipping the feature and continues deploying the base demo. Skipping Lightspeed also disables Agentic Runs and its alert route. The local values file is not modified, so supplying credentials on a later run enables the requested features.
+
 Agentic Runs uses the upstream `investigate-alert` skill by default and receives `ContainerOOMKilled` alerts. To use the demo's [published skill](skills/investigate-alert), which adds Tempo trace investigation, set this in `values/platform-ai.yaml`:
 
 ```yaml
@@ -184,7 +186,6 @@ Across the clusters tested, reproducing the alert storm required tuning Locust, 
 - **Tune the load in Locust.** Increase the user count if the app stays responsive and few alerts fire. Lower the user count if requests mostly fail, or slow the spawn rate if the app struggles during ramp-up. Hold steady for a few minutes after reaching the target so the latency and throttling alerts can evaluate their two-minute windows.
 - **Tune the fault in [`values/myreadings-break.yaml`](values/myreadings-break.yaml).** Increase `catalog.searchDelayMs` if the catalog latency spike is too small. Lower `readinglist.resources.limits.cpu` if CPU throttling stays low. If the reading-list pods keep restarting and obscure the CPU signal, check for `OOMKilled` and raise `readinglist.resources.limits.memory` if needed. Rerun `make break` after editing the file.
 - **Check the result in Perses and Alerting.** Aim for a visible catalog latency spike and reading-list throttling with several related alerts firing while the app still serves enough requests to investigate.
-
 
 ## Teardown
 

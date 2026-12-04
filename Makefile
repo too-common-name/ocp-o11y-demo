@@ -105,11 +105,12 @@ deploy-platform: check-tools ## Deploy Loki, Tempo and the OpenShift observabili
 	@$(OC) wait --for=condition=Established --timeout=120s \
 		crd/lokistacks.loki.grafana.com crd/tempostacks.tempo.grafana.com \
 		crd/uiplugins.observability.openshift.io crd/persesglobaldatasources.perses.dev
-	@$(HELM) upgrade --install $(PLATFORM_RELEASE) $(PLATFORM_CHART) $(PLATFORM_HELM_OPTIONS) --dry-run=server >/dev/null
-	@OC="$(OC)" YQ="$(YQ)" ./$(SCRIPTS_DIR)/setup-storage.sh \
-		"$(PLATFORM_BOOTSTRAP_DIR)/object-bucket-claims.yaml" $(PLATFORM_CONFIG_FILES)
-	@OC="$(OC)" YQ="$(YQ)" ./$(SCRIPTS_DIR)/prepare-ai-credentials.sh $(PLATFORM_CONFIG_FILES)
-	@$(HELM) upgrade --install $(PLATFORM_RELEASE) $(PLATFORM_CHART) $(PLATFORM_HELM_OPTIONS) --wait --timeout 10m
+	@set -e; \
+	ai_values=$$(OC="$(OC)" YQ="$(YQ)" ./$(SCRIPTS_DIR)/prepare-ai-credentials.sh $(PLATFORM_CONFIG_FILES)); \
+	printf '%s\n' "$$ai_values" | $(HELM) upgrade --install $(PLATFORM_RELEASE) $(PLATFORM_CHART) $(PLATFORM_HELM_OPTIONS) -f - --dry-run=server >/dev/null; \
+	OC="$(OC)" YQ="$(YQ)" ./$(SCRIPTS_DIR)/setup-storage.sh \
+		"$(PLATFORM_BOOTSTRAP_DIR)/object-bucket-claims.yaml" $(PLATFORM_CONFIG_FILES); \
+	printf '%s\n' "$$ai_values" | $(HELM) upgrade --install $(PLATFORM_RELEASE) $(PLATFORM_CHART) $(PLATFORM_HELM_OPTIONS) -f - --wait --timeout 10m
 	@$(OC) wait --for=condition=Ready lokistack/logging-loki -n openshift-logging --timeout=10m
 	@$(OC) wait --for=condition=Ready tempostack/platform -n openshift-tracing --timeout=10m
 	@set -e; \
@@ -154,7 +155,8 @@ deploy-infra: check-tools ## Install the standalone backing services via Helm
 	@set -e; \
 	apps_domain=$$($(OC) get ingresses.config/cluster -o jsonpath='{.spec.domain}'); \
 	test -n "$$apps_domain"; \
-	agentic_enabled=$$($(YQ) eval-all '. as $$file ireduce ({}; . * $$file) | .agentic.enabled // false' $(PLATFORM_CONFIG_FILES)); \
+	ai_values=$$(OC="$(OC)" YQ="$(YQ)" ./$(SCRIPTS_DIR)/prepare-ai-credentials.sh $(PLATFORM_CONFIG_FILES)); \
+	agentic_enabled=$$(printf '%s\n' "$$ai_values" | $(YQ) '.agentic.enabled'); \
 	$(HELM) upgrade --install $(INFRA_RELEASE) $(INFRA_CHART) -n $(APP_NS) --reset-then-reuse-values --wait --timeout 10m \
 		--set-string keycloak.setup.frontendURL="https://myreadings-ui-$(APP_NS).$$apps_domain" \
 		--set "observability.agenticRouting=$$agentic_enabled" $(INFRA_HELM_ARGS)
